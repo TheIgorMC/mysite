@@ -761,8 +761,8 @@ function renderSubscriptions() {
                                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-gray-600 dark:text-gray-400">
                                     <span><i class="fas fa-calendar mr-1"></i>${formatDate(competition.data_inizio)}</span>
                                     <span><i class="fas fa-map-marker-alt mr-1"></i>${competition.luogo || 'N/A'}</span>
-                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDate(invito.data_apertura_iscrizioni)}</span>` : ''}
-                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDate(invito.data_chiusura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDateTime(invito.data_apertura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDateTime(invito.data_chiusura_iscrizioni)}</span>` : ''}
                                     <span class="font-semibold text-blue-600 dark:text-blue-400"><i class="fas fa-users mr-1"></i>${subs.length} iscrizioni</span>
                                     <span class="text-xs font-mono text-gray-500">${codiceGara}</span>
                                 </div>
@@ -863,11 +863,11 @@ function renderSubscriptions() {
                 <div class="flex flex-wrap gap-4 mb-3 text-sm">
                     <div class="flex items-center text-green-600 dark:text-green-400">
                         <i class="fas fa-door-open mr-2"></i>
-                        <span><strong>Apertura:</strong> ${formatDate(invito.data_apertura_iscrizioni)}</span>
+                        <span><strong>Apertura:</strong> ${formatDateTime(invito.data_apertura_iscrizioni)}</span>
                     </div>
                     <div class="flex items-center text-red-600 dark:text-red-400">
                         <i class="fas fa-door-closed mr-2"></i>
-                        <span><strong>Chiusura:</strong> ${formatDate(invito.data_chiusura_iscrizioni)}</span>
+                        <span><strong>Chiusura:</strong> ${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
                     </div>
                 </div>` : ''}
                 <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
@@ -978,8 +978,8 @@ function renderInterest() {
                                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-gray-600 dark:text-gray-400">
                                     <span><i class="fas fa-calendar mr-1"></i>${formatDate(competition.data_inizio)}</span>
                                     <span><i class="fas fa-map-marker-alt mr-1"></i>${competition.luogo || 'N/A'}</span>
-                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDate(invito.data_apertura_iscrizioni)}</span>` : ''}
-                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDate(invito.data_chiusura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDateTime(invito.data_apertura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDateTime(invito.data_chiusura_iscrizioni)}</span>` : ''}
                                     <span class="font-semibold text-yellow-600 dark:text-yellow-400"><i class="fas fa-star mr-1"></i>${interests.length} interesse</span>
                                     <span class="text-xs font-mono text-gray-500">${codiceGara}</span>
                                 </div>
@@ -1037,11 +1037,11 @@ function renderInterest() {
                 <div class="flex flex-wrap gap-4 mb-3 text-sm">
                     <div class="flex items-center text-green-600 dark:text-green-400">
                         <i class="fas fa-door-open mr-2"></i>
-                        <span><strong>Apertura:</strong> ${formatDate(invito.data_apertura_iscrizioni)}</span>
+                        <span><strong>Apertura:</strong> ${formatDateTime(invito.data_apertura_iscrizioni)}</span>
                     </div>
                     <div class="flex items-center text-red-600 dark:text-red-400">
                         <i class="fas fa-door-closed mr-2"></i>
-                        <span><strong>Chiusura:</strong> ${formatDate(invito.data_chiusura_iscrizioni)}</span>
+                        <span><strong>Chiusura:</strong> ${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
                     </div>
                 </div>` : ''}
                 <div class="bg-yellow-50 dark:bg-yellow-900/20 rounded-lg p-4">
@@ -1352,6 +1352,20 @@ function formatDate(dateStr) {
     const date = new Date(year, month - 1, day);
     const monthShort = date.toLocaleDateString('it-IT', { month: 'short' });
     return `${day}-${monthShort.charAt(0).toUpperCase() + monthShort.slice(1)}-${year}`;
+}
+
+// Like formatDate, but also shows the time of day when the backend sends one
+// (e.g. "2026-05-10 09:00:00" or "2026-05-10T09:00:00"), used for invite
+// opening/closing timestamps. Falls back to date-only when no time is present.
+function formatDateTime(dateTimeStr) {
+    if (!dateTimeStr) return 'TBA';
+    const [datePart, timePart] = String(dateTimeStr).split(/[T ]/);
+    const formattedDate = formatDate(datePart);
+    if (!timePart) return formattedDate;
+    const [hh, mm] = timePart.split(':');
+    if (hh === undefined || mm === undefined) return formattedDate;
+    if (hh === '00' && mm === '00') return formattedDate;
+    return `${formattedDate} ${hh}:${mm}`;
 }
 
 // Edit Subscription
@@ -1782,9 +1796,9 @@ async function showCompetitionInfo(codiceGara) {
         document.getElementById('invite-dates').textContent = 
             competition ? formatDateRange(competition.data_inizio, competition.data_fine) : 'N/A';
         
-        document.getElementById('invite-registration-dates').textContent = 
+        document.getElementById('invite-registration-dates').textContent =
             invite.data_apertura_iscrizioni && invite.data_chiusura_iscrizioni
-                ? formatDateRange(invite.data_apertura_iscrizioni, invite.data_chiusura_iscrizioni)
+                ? `${formatDateTime(invite.data_apertura_iscrizioni)} → ${formatDateTime(invite.data_chiusura_iscrizioni)}`
                 : 'Non specificate';
         
         document.getElementById('invite-turns').textContent = 

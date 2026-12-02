@@ -804,10 +804,13 @@ async function loadUserSubscriptions() {
  * }
  */
 function getCompetitionStatus(competition) {
-    // Parse dates in local timezone to avoid UTC conversion issues
+    // "now" at full precision, for comparing against invite opening/closing
+    // timestamps (which may carry a time of day, not just a date).
     const now = new Date();
-    now.setHours(0, 0, 0, 0); // Compare dates only, not times
-    
+    // Day-only "now", for comparing against the competition's own start date.
+    const nowDay = new Date(now);
+    nowDay.setHours(0, 0, 0, 0);
+
     // Parse date strings as local dates (YYYY-MM-DD)
     const parseLocalDate = (dateStr) => {
         if (!dateStr) return null;
@@ -816,17 +819,29 @@ function getCompetitionStatus(competition) {
         date.setHours(0, 0, 0, 0);
         return date;
     };
-    
+
+    // Like parseLocalDate, but also honors a time of day when present
+    // (e.g. "2026-05-10 20:00:00" or "2026-05-10T20:00:00"). Falls back to
+    // midnight for a plain "YYYY-MM-DD" value, so it's safe even if the
+    // invite's opening/closing field hasn't been given a time yet.
+    const parseLocalDateTime = (dateStr) => {
+        if (!dateStr) return null;
+        const [datePart, timePart] = String(dateStr).split(/[T ]/);
+        const [year, month, day] = datePart.split('-').map(Number);
+        const [hour, minute, second] = (timePart || '').split(':').map(Number);
+        return new Date(year, month - 1, day, hour || 0, minute || 0, second || 0);
+    };
+
     const startDate = parseLocalDate(competition.data_inizio);
-    
+
     const invito = allInviti[competition.codice];
-    
+
     console.log(`Status for ${competition.codice} (${competition.nome}):`, {
         has_invito: !!invito,
         invito_data: invito,
         start_date: competition.data_inizio
     });
-    
+
     // No invite associated = "attesa invito" (white)
     if (!invito) {
         return {
@@ -837,15 +852,15 @@ function getCompetitionStatus(competition) {
             color: 'bg-gray-200 text-gray-800 dark:bg-gray-700 dark:text-gray-200'
         };
     }
-    
-    const aperturaDate = parseLocalDate(invito.data_apertura_iscrizioni);
-    const chiusuraDate = parseLocalDate(invito.data_chiusura_iscrizioni);
-    
-    console.log(`  Dates: now=${now.toLocaleDateString()}, apertura=${aperturaDate?.toLocaleDateString()}, chiusura=${chiusuraDate?.toLocaleDateString()}, start=${startDate?.toLocaleDateString()}`);
-    
+
+    const aperturaDate = parseLocalDateTime(invito.data_apertura_iscrizioni);
+    const chiusuraDate = parseLocalDateTime(invito.data_chiusura_iscrizioni);
+
+    console.log(`  Dates: now=${now.toLocaleString()}, apertura=${aperturaDate?.toLocaleString()}, chiusura=${chiusuraDate?.toLocaleString()}, start=${startDate?.toLocaleDateString()}`);
+
     // Competition started OR subscription window closed = "iscrizioni chiuse" (red)
-    if (startDate <= now || chiusuraDate < now) {
-        console.log(`  → Status: CHIUSE (started=${startDate <= now}, closed=${chiusuraDate < now})`);
+    if (startDate <= nowDay || chiusuraDate < now) {
+        console.log(`  → Status: CHIUSE (started=${startDate <= nowDay}, closed=${chiusuraDate < now})`);
         return {
             status: 'iscrizioni_chiuse',
             canSubscribe: false,
@@ -854,9 +869,9 @@ function getCompetitionStatus(competition) {
             color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300'
         };
     }
-    
+
     // Subscription window is currently open = "iscrizioni aperte" (green)
-    if (now >= aperturaDate && now <= chiusuraDate && startDate > now) {
+    if (now >= aperturaDate && now <= chiusuraDate && startDate > nowDay) {
         console.log(`  → Status: APERTE`);
         return {
             status: 'iscrizioni_aperte',
@@ -866,9 +881,9 @@ function getCompetitionStatus(competition) {
             color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300'
         };
     }
-    
+
     // Subscription opens in the future = "in arrivo" (blue)
-    if (aperturaDate > now && startDate > now) {
+    if (aperturaDate > now && startDate > nowDay) {
         console.log(`  → Status: IN ARRIVO`);
         return {
             status: 'in_arrivo',
@@ -927,20 +942,10 @@ function filterCompetitions(filter) {
             console.log('After date filter:', filtered.length);
             break;
         case 'open':
-            // Competitions with OPEN subscription windows (today between apertura and chiusura dates)
+            // Competitions with OPEN subscription windows. Reuses getCompetitionStatus
+            // so this respects the invite's opening/closing time of day, not just the date.
             filtered = allCompetitions.filter(c => {
-                const invito = allInviti[c.codice];
-                if (!invito) return false;  // No invite = not open
-                
-                const aperturaDate = new Date(invito.data_apertura_iscrizioni);
-                aperturaDate.setHours(0, 0, 0, 0);
-                const chiusuraDate = new Date(invito.data_chiusura_iscrizioni);
-                chiusuraDate.setHours(0, 0, 0, 0);
-                const startDate = new Date(c.data_inizio);
-                startDate.setHours(0, 0, 0, 0);
-                
-                // Open if: today is between apertura and chiusura, and competition hasn't started
-                return now >= aperturaDate && now <= chiusuraDate && startDate > now;
+                return getCompetitionStatus(c).status === 'iscrizioni_aperte';
             });
             break;
         case 'my':
@@ -1361,7 +1366,7 @@ function renderExpandedDetails(competition, status, subSummary, unsubscribedInte
             <i class="fas fa-clock mr-2 mt-1 text-primary flex-shrink-0"></i>
             <div>
                 <span class="font-medium text-gray-700 dark:text-gray-300">Scadenza: </span>
-                <span class="text-gray-600 dark:text-gray-400">${formatDate(invito.data_chiusura_iscrizioni)}</span>
+                <span class="text-gray-600 dark:text-gray-400">${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
             </div>
         </div>`;
     }
@@ -2601,6 +2606,20 @@ function formatDate(dateStr) {
     });
 }
 
+// Like formatDate, but also shows the time of day when the backend sends one
+// (e.g. "2026-05-10 20:00:00" or "2026-05-10T20:00:00") — used for invite
+// opening/closing timestamps. Falls back to date-only when no time is present.
+function formatDateTime(dateTimeStr) {
+    if (!dateTimeStr) return 'TBA';
+    const [datePart, timePart] = String(dateTimeStr).split(/[T ]/);
+    const formattedDate = formatDate(datePart);
+    if (!timePart) return formattedDate;
+    const [hh, mm] = timePart.split(':');
+    if (hh === undefined || mm === undefined) return formattedDate;
+    if (hh === '00' && mm === '00') return formattedDate;
+    return `${formattedDate} ${hh}:${mm}`;
+}
+
 function formatDateRange(startStr, endStr) {
     if (!startStr) return 'TBA';
     // Parse as local dates to avoid timezone issues
@@ -3643,9 +3662,9 @@ async function showCompetitionInfo(competition) {
         document.getElementById('invite-dates').textContent = 
             formatDateRange(competition.data_inizio, competition.data_fine);
         
-        document.getElementById('invite-registration-dates').textContent = 
+        document.getElementById('invite-registration-dates').textContent =
             invite.data_apertura_iscrizioni && invite.data_chiusura_iscrizioni
-                ? formatDateRange(invite.data_apertura_iscrizioni, invite.data_chiusura_iscrizioni)
+                ? `${formatDateTime(invite.data_apertura_iscrizioni)} → ${formatDateTime(invite.data_chiusura_iscrizioni)}`
                 : 'Non specificate';
         
         document.getElementById('invite-turns').textContent = 
