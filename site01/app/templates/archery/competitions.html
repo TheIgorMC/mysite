@@ -576,6 +576,7 @@ let currentFilter = 'upcoming';
 let allCompetitions = [];
 let allInviti = {};  // Invitation details mapped by codice_gara
 let allPosti = {};  // Seat availability per turn, mapped by codice_gara -> array
+let allIscrizioniRaw = [];  // Unfiltered export=full iscrizioni (all clubs), kept for club-wide seat counts
 let allTurni = {};   // Turns mapped by codice_gara
 let allSocieta = {};  // Organizations mapped by codice_societa
 let userSubscriptions = new Map();  // Map of codice_gara -> array of subscription objects
@@ -716,7 +717,118 @@ function postiBadgeHtml(codiceGara) {
         : ratio < 0.15 ? 'text-amber-600 dark:text-amber-400'
         : 'text-green-600 dark:text-green-400';
     const checkedLabel = s.lastChecked ? ` · verificato ${formatDateTime(s.lastChecked)}` : '';
-    return `<span class="${colorClass}" title="Posti liberi/totali, somma su tutti i turni"><i class="fas fa-chair mr-1"></i>${s.liberi}/${s.totali} liberi${checkedLabel}</span>`;
+    const eligibility = computePostiEligibility(codiceGara);
+    const eligibleLabel = eligibility && eligibility.eligible
+        ? ` <span class="text-green-600 dark:text-green-400" title="Posti compatibili trovati per i tuoi atleti non ancora iscritti"><i class="fas fa-check-circle ml-1"></i> disponibile per te</span>`
+        : '';
+    return `<span class="${colorClass}" title="Posti liberi/totali, somma su tutti i turni"><i class="fas fa-chair mr-1"></i>${s.liberi}/${s.totali} liberi${checkedLabel}</span>${eligibleLabel}`;
+}
+
+// Maps an athlete (categoria = age class, classe = bow division) to the kind
+// of target/boss their seat is drawn from:
+//   giovanissimi (GM/GF) and visually impaired (VI) -> grande
+//   compound (CO, except giovanissimi, already handled above) -> tripla
+//   barebow (AN) -> singola
+//   olympic recurve (OL) -> singola by default (tripla is opt-in per athlete,
+//     not knowable ahead of registration, so we assume the common case here)
+function targetTypeFor(athlete) {
+    const cat = (athlete.categoria || '').toUpperCase();
+    const cls = (athlete.classe || '').toUpperCase();
+    if (cat === 'GM' || cat === 'GF') return 'grande';
+    if (cls === 'VI') return 'grande';
+    if (cls === 'CO') return 'tripla';
+    if (cls === 'AN') return 'singola';
+    return 'singola';
+}
+
+// Subscriber states that occupy a confirmed seat for max_per_club purposes.
+// Excludes 'cancellato' (cancelled) and "lista d'attesa" (waitlisted, not a
+// confirmed seat).
+const POSTI_OCCUPYING_STATI = new Set(['in attesa', 'confermato', 'attesa cancellazione', 'modifica richiesta']);
+
+// Best-effort: infers the logged-in user's own club from the clubs their
+// already-registered athletes show up under in ARC_iscrizioni. Returns null
+// if there's no history to infer from (e.g. brand new user/athletes), in
+// which case the max_per_club check is simply skipped rather than guessed.
+function inferHomeClubCode() {
+    if (!allIscrizioniRaw.length) return null;
+    const tessere = new Set(authorizedAthletes.map(a => a.tessera));
+    const counts = {};
+    allIscrizioniRaw.forEach(s => {
+        if (tessere.has(s.tessera_atleta) && s.societa_codice) {
+            counts[s.societa_codice] = (counts[s.societa_codice] || 0) + 1;
+        }
+    });
+    let best = null, bestCount = 0;
+    for (const [code, c] of Object.entries(counts)) {
+        if (c > bestCount) { best = code; bestCount = c; }
+    }
+    return best;
+}
+
+// Checks whether there's at least one turno of this gara where the user's
+// not-yet-registered athletes could realistically get a seat: right target
+// type pool (singola/tripla/grande, falling back to the unconstrained pool),
+// the invite's youth-only restriction, and (when inferable) the club's
+// overall allocation for that turno. A positive result is a signal, not a
+// guarantee — the actual federation system has the final say.
+function computePostiEligibility(codiceGara) {
+    const turni = allPosti[codiceGara];
+    if (!turni || !turni.length) return null;
+
+    const invito = allInviti[codiceGara];
+    const subscribed = new Set((userSubscriptions.get(codiceGara) || [])
+        .filter(s => s.stato !== 'cancellato')
+        .map(s => s.tessera_atleta));
+    let candidates = authorizedAthletes.filter(a => !subscribed.has(a.tessera));
+    if (!candidates.length) return null;
+
+    if (invito && invito.solo_giovanile) {
+        candidates = candidates.filter(a => ['GM', 'GF'].includes((a.categoria || '').toUpperCase()));
+        if (!candidates.length) return { eligible: false, reason: 'categoria non ammessa (solo giovanile)' };
+    }
+
+    const clubCode = inferHomeClubCode();
+
+    for (const posti of turni) {
+        const counts = { singola: 0, tripla: 0, grande: 0 };
+        candidates.forEach(a => counts[targetTypeFor(a)]++);
+
+        const pools = {
+            singola: posti.liberi_vincolati_singola,
+            tripla: posti.liberi_vincolati_tripla,
+            grande: posti.liberi_vincolati_grande,
+        };
+        let nonVincolatiLeft = posti.liberi_non_vincolati ?? 0;
+        let turnoOk = true;
+
+        for (const type of ['singola', 'tripla', 'grande']) {
+            const need = counts[type];
+            if (!need) continue;
+            const poolVal = pools[type];
+            if (poolVal == null) continue;  // pool unknown for this turno, can't rule it out
+            const shortfall = Math.max(0, need - poolVal);
+            if (shortfall > 0) {
+                if (nonVincolatiLeft >= shortfall) nonVincolatiLeft -= shortfall;
+                else { turnoOk = false; break; }
+            }
+        }
+        if (!turnoOk) continue;
+
+        if (posti.posti_liberi != null && posti.posti_liberi < candidates.length) continue;
+
+        if (clubCode && posti.max_per_club != null) {
+            const clubCount = allIscrizioniRaw.filter(s =>
+                s.codice_gara === codiceGara && s.turno === posti.turno &&
+                s.societa_codice === clubCode && POSTI_OCCUPYING_STATI.has(s.stato)
+            ).length;
+            if (clubCount + candidates.length > posti.max_per_club) continue;
+        }
+
+        return { eligible: true, turno: posti.turno };
+    }
+
+    return { eligible: false, reason: 'nessun turno con posti compatibili' };
 }
 
 async function loadSocietaMassExport() {
@@ -756,7 +868,8 @@ async function loadUserSubscriptionsMassExport() {
         if (resp.ok) {
             const allSubscriptions = await resp.json();
             console.log('loadUserSubscriptionsMassExport: Received', allSubscriptions.length, 'total subscriptions');
-            
+            allIscrizioniRaw = allSubscriptions;  // keep the unfiltered set for club-wide seat counts
+
             // Filter to only subscriptions for our authorized athletes
             const athleteTessere = new Set(authorizedAthletes.map(a => a.tessera));
             const userSubs = allSubscriptions.filter(sub => athleteTessere.has(sub.tessera_atleta));
