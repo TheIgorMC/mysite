@@ -201,6 +201,13 @@ class OrionAPIClient:
     def get_invite_text(self, codice):
         """Get full invite details including raw HTML text"""
         return self._make_request('GET', f'/api/inviti/{codice}/text')
+
+    def get_posti(self, codice_gara=None):
+        """Get seat availability (posti) per turn, from the external availability checker"""
+        params = {}
+        if codice_gara:
+            params['codice_gara'] = codice_gara
+        return self._make_request('GET', '/api/posti', params=params)
     
     def get_qualifiche(self):
         """Get list of qualification periods (qualifiche) for rankings"""

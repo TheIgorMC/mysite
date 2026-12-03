@@ -575,6 +575,7 @@
 let currentFilter = 'upcoming';
 let allCompetitions = [];
 let allInviti = {};  // Invitation details mapped by codice_gara
+let allPosti = {};  // Seat availability per turn, mapped by codice_gara -> array
 let allTurni = {};   // Turns mapped by codice_gara
 let allSocieta = {};  // Organizations mapped by codice_societa
 let userSubscriptions = new Map();  // Map of codice_gara -> array of subscription objects
@@ -619,6 +620,7 @@ async function loadInitialData() {
         // Use mass export for faster loading
         await Promise.all([
             loadInvitiMassExport(),
+            loadPostiMassExport(),
             loadUserSubscriptionsMassExport(),
             loadUserInterestsMassExport(),
             loadSocietaMassExport()
@@ -673,6 +675,48 @@ async function loadInvitiMassExport() {
         console.error('Error loading inviti:', error);
     }
     console.log('loadInvitiMassExport: Complete. Total mapped:', Object.keys(allInviti).length);
+}
+
+async function loadPostiMassExport() {
+    // Load seat-availability data (ARC_posti), populated by an external
+    // checker script. Grouped by competition code since there's one row
+    // per turn.
+    allPosti = {};
+    try {
+        const resp = await fetch('/archery/api/posti');
+        if (resp.ok) {
+            const posti = await resp.json();
+            posti.forEach(p => {
+                (allPosti[p.codice_gara] = allPosti[p.codice_gara] || []).push(p);
+            });
+        }
+    } catch (error) {
+        console.error('Error loading posti:', error);
+    }
+}
+
+// Aggregates per-turn seat availability into one summary for a competition:
+// total/free seats across all turns and the most recent check time. Returns
+// null if no posti data has been loaded yet for this gara.
+function postiSummary(codiceGara) {
+    const turni = allPosti[codiceGara];
+    if (!turni || !turni.length) return null;
+    const totali = turni.reduce((s, t) => s + (t.posti_totali || 0), 0);
+    const liberi = turni.reduce((s, t) => s + (t.posti_liberi ?? Math.max((t.posti_totali || 0) - (t.posti_occupati || 0), 0)), 0);
+    const checkedTimes = turni.map(t => t.rilevato_at || t.ultimo_aggiornamento).filter(Boolean).sort();
+    const lastChecked = checkedTimes.length ? checkedTimes[checkedTimes.length - 1] : null;
+    return { totali, liberi, lastChecked };
+}
+
+function postiBadgeHtml(codiceGara) {
+    const s = postiSummary(codiceGara);
+    if (!s) return '';
+    const ratio = s.totali > 0 ? s.liberi / s.totali : 0;
+    const colorClass = s.liberi <= 0 ? 'text-red-600 dark:text-red-400'
+        : ratio < 0.15 ? 'text-amber-600 dark:text-amber-400'
+        : 'text-green-600 dark:text-green-400';
+    const checkedLabel = s.lastChecked ? ` · verificato ${formatDateTime(s.lastChecked)}` : '';
+    return `<span class="${colorClass}" title="Posti liberi/totali, somma su tutti i turni"><i class="fas fa-chair mr-1"></i>${s.liberi}/${s.totali} liberi${checkedLabel}</span>`;
 }
 
 async function loadSocietaMassExport() {
@@ -853,8 +897,8 @@ function getCompetitionStatus(competition) {
         };
     }
 
-    const aperturaDate = parseLocalDateTime(invito.data_apertura_iscrizioni);
-    const chiusuraDate = parseLocalDateTime(invito.data_chiusura_iscrizioni);
+    const aperturaDate = parseLocalDateTime(invito.apertura_effettiva || invito.data_apertura_iscrizioni);
+    const chiusuraDate = parseLocalDateTime(invito.chiusura_effettiva || invito.data_chiusura_iscrizioni);
 
     console.log(`  Dates: now=${now.toLocaleString()}, apertura=${aperturaDate?.toLocaleString()}, chiusura=${chiusuraDate?.toLocaleString()}, start=${startDate?.toLocaleDateString()}`);
 
@@ -1361,14 +1405,20 @@ function renderExpandedDetails(competition, status, subSummary, unsubscribedInte
     
     // Deadline if available
     const invito = allInviti[competition.codice];
-    if (invito && invito.data_chiusura_iscrizioni) {
+    if (invito && (invito.chiusura_effettiva || invito.data_chiusura_iscrizioni)) {
         html += `<div class="flex items-start">
             <i class="fas fa-clock mr-2 mt-1 text-primary flex-shrink-0"></i>
             <div>
                 <span class="font-medium text-gray-700 dark:text-gray-300">Scadenza: </span>
-                <span class="text-gray-600 dark:text-gray-400">${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
+                <span class="text-gray-600 dark:text-gray-400">${formatInviteDate(invito, 'chiusura')}</span>
             </div>
         </div>`;
+    }
+
+    // Seat availability, if the external checker has reported any for this gara
+    const postiHtml = postiBadgeHtml(competition.codice);
+    if (postiHtml) {
+        html += `<div class="flex items-start">${postiHtml}</div>`;
     }
     html += '</div>';
     
@@ -2620,6 +2670,19 @@ function formatDateTime(dateTimeStr) {
     return `${formattedDate} ${hh}:${mm}`;
 }
 
+// Formats an invite's opening or closing time, preferring the new
+// apertura_effettiva/chiusura_effettiva fields (which fall back server-side
+// to the legacy date-only columns) and flagging a not-yet-confirmed time.
+function formatInviteDate(invito, boundary) {
+    if (!invito) return 'TBA';
+    const val = boundary === 'apertura' ? invito.apertura_effettiva : invito.chiusura_effettiva;
+    const label = formatDateTime(val);
+    if (label !== 'TBA' && invito.orario_confermato === 0) {
+        return `${label} (da confermare)`;
+    }
+    return label;
+}
+
 function formatDateRange(startStr, endStr) {
     if (!startStr) return 'TBA';
     // Parse as local dates to avoid timezone issues
@@ -3663,8 +3726,8 @@ async function showCompetitionInfo(competition) {
             formatDateRange(competition.data_inizio, competition.data_fine);
         
         document.getElementById('invite-registration-dates').textContent =
-            invite.data_apertura_iscrizioni && invite.data_chiusura_iscrizioni
-                ? `${formatDateTime(invite.data_apertura_iscrizioni)} → ${formatDateTime(invite.data_chiusura_iscrizioni)}`
+            (invite.apertura_effettiva || invite.data_apertura_iscrizioni) && (invite.chiusura_effettiva || invite.data_chiusura_iscrizioni)
+                ? `${formatInviteDate(invite, 'apertura')} → ${formatInviteDate(invite, 'chiusura')}`
                 : 'Non specificate';
         
         document.getElementById('invite-turns').textContent = 

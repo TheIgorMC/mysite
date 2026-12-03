@@ -706,6 +706,19 @@ def get_inviti():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@bp.route('/api/posti')
+def get_posti():
+    """Proxy endpoint for fetching seat availability (posti) from FastAPI"""
+    codice_gara = request.args.get('codice_gara')
+
+    client = OrionAPIClient()
+
+    try:
+        posti = client.get_posti(codice_gara=codice_gara)
+        return jsonify(posti if posti else [])
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @bp.route('/api/inviti/<codice>/text')
 def get_invite_text(codice):
     """Proxy endpoint for fetching full invite details with raw HTML"""

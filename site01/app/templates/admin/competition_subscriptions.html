@@ -444,6 +444,7 @@ let allSubscriptions = [];
 let allInterests = [];
 let allCompetitions = {};
 let allInviti = {};
+let allPosti = {};  // codice_gara -> array of per-turno seat availability records
 let allAthletes = {};
 let allSocieta = {};
 let allKnownAthletes = [];  // Unified athlete list for autocomplete
@@ -506,6 +507,17 @@ async function loadData() {
                 allInviti[invito.codice] = invito;
             });
             console.log('Loaded inviti:', Object.keys(allInviti).length);
+        }
+
+        // Load posti (seat availability per turn)
+        const postiResp = await fetch('/archery/api/posti');
+        if (postiResp.ok) {
+            const posti = await postiResp.json();
+            allPosti = {};
+            posti.forEach(p => {
+                (allPosti[p.codice_gara] = allPosti[p.codice_gara] || []).push(p);
+            });
+            console.log('Loaded posti for', Object.keys(allPosti).length, 'competitions');
         }
 
         // Load società (organizations)
@@ -761,8 +773,9 @@ function renderSubscriptions() {
                                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-gray-600 dark:text-gray-400">
                                     <span><i class="fas fa-calendar mr-1"></i>${formatDate(competition.data_inizio)}</span>
                                     <span><i class="fas fa-map-marker-alt mr-1"></i>${competition.luogo || 'N/A'}</span>
-                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDateTime(invito.data_apertura_iscrizioni)}</span>` : ''}
-                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDateTime(invito.data_chiusura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatInviteDate(invito, 'apertura')}</span>` : ''}
+                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatInviteDate(invito, 'chiusura')}</span>` : ''}
+                                    ${postiBadgeHtml(codiceGara)}
                                     <span class="font-semibold text-blue-600 dark:text-blue-400"><i class="fas fa-users mr-1"></i>${subs.length} iscrizioni</span>
                                     <span class="text-xs font-mono text-gray-500">${codiceGara}</span>
                                 </div>
@@ -863,11 +876,11 @@ function renderSubscriptions() {
                 <div class="flex flex-wrap gap-4 mb-3 text-sm">
                     <div class="flex items-center text-green-600 dark:text-green-400">
                         <i class="fas fa-door-open mr-2"></i>
-                        <span><strong>Apertura:</strong> ${formatDateTime(invito.data_apertura_iscrizioni)}</span>
+                        <span><strong>Apertura:</strong> ${formatInviteDate(invito, 'apertura')}</span>
                     </div>
                     <div class="flex items-center text-red-600 dark:text-red-400">
                         <i class="fas fa-door-closed mr-2"></i>
-                        <span><strong>Chiusura:</strong> ${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
+                        <span><strong>Chiusura:</strong> ${formatInviteDate(invito, 'chiusura')}</span>
                     </div>
                 </div>` : ''}
                 <div class="bg-gray-50 dark:bg-gray-700 rounded-lg p-4">
@@ -978,8 +991,9 @@ function renderInterest() {
                                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-1 text-sm text-gray-600 dark:text-gray-400">
                                     <span><i class="fas fa-calendar mr-1"></i>${formatDate(competition.data_inizio)}</span>
                                     <span><i class="fas fa-map-marker-alt mr-1"></i>${competition.luogo || 'N/A'}</span>
-                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatDateTime(invito.data_apertura_iscrizioni)}</span>` : ''}
-                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatDateTime(invito.data_chiusura_iscrizioni)}</span>` : ''}
+                                    ${invito ? `<span class="text-green-600 dark:text-green-400"><i class="fas fa-door-open mr-1"></i>${formatInviteDate(invito, 'apertura')}</span>` : ''}
+                                    ${invito ? `<span class="text-red-600 dark:text-red-400"><i class="fas fa-door-closed mr-1"></i>${formatInviteDate(invito, 'chiusura')}</span>` : ''}
+                                    ${postiBadgeHtml(codiceGara)}
                                     <span class="font-semibold text-yellow-600 dark:text-yellow-400"><i class="fas fa-star mr-1"></i>${interests.length} interesse</span>
                                     <span class="text-xs font-mono text-gray-500">${codiceGara}</span>
                                 </div>
@@ -1037,11 +1051,11 @@ function renderInterest() {
                 <div class="flex flex-wrap gap-4 mb-3 text-sm">
                     <div class="flex items-center text-green-600 dark:text-green-400">
                         <i class="fas fa-door-open mr-2"></i>
-                        <span><strong>Apertura:</strong> ${formatDateTime(invito.data_apertura_iscrizioni)}</span>
+                        <span><strong>Apertura:</strong> ${formatInviteDate(invito, 'apertura')}</span>
                     </div>
                     <div class="flex items-center text-red-600 dark:text-red-400">
                         <i class="fas fa-door-closed mr-2"></i>
-                        <span><strong>Chiusura:</strong> ${formatDateTime(invito.data_chiusura_iscrizioni)}</span>
+                        <span><strong>Chiusura:</strong> ${formatInviteDate(invito, 'chiusura')}</span>
                     </div>
                 </div>` : ''}
                 <div class="bg-yellow-50 dark:bg-yellow-900/20 rounded-lg p-4">
@@ -1366,6 +1380,44 @@ function formatDateTime(dateTimeStr) {
     if (hh === undefined || mm === undefined) return formattedDate;
     if (hh === '00' && mm === '00') return formattedDate;
     return `${formattedDate} ${hh}:${mm}`;
+}
+
+// Formats an invite's opening or closing time, preferring the new
+// apertura_effettiva/chiusura_effettiva fields (which fall back server-side
+// to the legacy date-only columns) and flagging a not-yet-confirmed time.
+function formatInviteDate(invito, boundary) {
+    if (!invito) return 'TBA';
+    const val = boundary === 'apertura' ? invito.apertura_effettiva : invito.chiusura_effettiva;
+    const label = formatDateTime(val);
+    if (label !== 'TBA' && invito.orario_confermato === 0) {
+        return `${label} (da confermare)`;
+    }
+    return label;
+}
+
+// Aggregates per-turn seat availability (ARC_posti) into one summary for a
+// competition: total/free seats across all turns and the most recent check
+// time. Returns null if no posti data has been loaded for this gara yet
+// (e.g. the external availability checker hasn't run for it).
+function postiSummary(codiceGara) {
+    const turni = allPosti[codiceGara];
+    if (!turni || !turni.length) return null;
+    const totali = turni.reduce((s, t) => s + (t.posti_totali || 0), 0);
+    const liberi = turni.reduce((s, t) => s + (t.posti_liberi ?? Math.max((t.posti_totali || 0) - (t.posti_occupati || 0), 0)), 0);
+    const checkedTimes = turni.map(t => t.rilevato_at || t.ultimo_aggiornamento).filter(Boolean).sort();
+    const lastChecked = checkedTimes.length ? checkedTimes[checkedTimes.length - 1] : null;
+    return { totali, liberi, lastChecked };
+}
+
+function postiBadgeHtml(codiceGara) {
+    const s = postiSummary(codiceGara);
+    if (!s) return '';
+    const ratio = s.totali > 0 ? s.liberi / s.totali : 0;
+    const colorClass = s.liberi <= 0 ? 'text-red-600 dark:text-red-400'
+        : ratio < 0.15 ? 'text-amber-600 dark:text-amber-400'
+        : 'text-green-600 dark:text-green-400';
+    const checkedLabel = s.lastChecked ? ` · verificato ${formatDateTime(s.lastChecked)}` : '';
+    return `<span class="${colorClass}" title="Posti liberi/totali, somma su tutti i turni"><i class="fas fa-chair mr-1"></i>${s.liberi}/${s.totali} liberi${checkedLabel}</span>`;
 }
 
 // Edit Subscription
@@ -1797,8 +1849,8 @@ async function showCompetitionInfo(codiceGara) {
             competition ? formatDateRange(competition.data_inizio, competition.data_fine) : 'N/A';
         
         document.getElementById('invite-registration-dates').textContent =
-            invite.data_apertura_iscrizioni && invite.data_chiusura_iscrizioni
-                ? `${formatDateTime(invite.data_apertura_iscrizioni)} → ${formatDateTime(invite.data_chiusura_iscrizioni)}`
+            invite.apertura_effettiva && invite.chiusura_effettiva
+                ? `${formatInviteDate(invite, 'apertura')} → ${formatInviteDate(invite, 'chiusura')}`
                 : 'Non specificate';
         
         document.getElementById('invite-turns').textContent = 
