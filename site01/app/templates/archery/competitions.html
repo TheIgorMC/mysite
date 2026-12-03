@@ -746,24 +746,11 @@ function targetTypeFor(athlete) {
 // confirmed seat).
 const POSTI_OCCUPYING_STATI = new Set(['in attesa', 'confermato', 'attesa cancellazione', 'modifica richiesta']);
 
-// Best-effort: infers the logged-in user's own club from the clubs their
-// already-registered athletes show up under in ARC_iscrizioni. Returns null
-// if there's no history to infer from (e.g. brand new user/athletes), in
-// which case the max_per_club check is simply skipped rather than guessed.
+// This tool is internal to a single club (ASD Compagnia Arcieri Carraresi),
+// so every managed athlete belongs to the same società regardless of history.
+const HOME_CLUB_CODE = '06084';
 function inferHomeClubCode() {
-    if (!allIscrizioniRaw.length) return null;
-    const tessere = new Set(authorizedAthletes.map(a => a.tessera));
-    const counts = {};
-    allIscrizioniRaw.forEach(s => {
-        if (tessere.has(s.tessera_atleta) && s.societa_codice) {
-            counts[s.societa_codice] = (counts[s.societa_codice] || 0) + 1;
-        }
-    });
-    let best = null, bestCount = 0;
-    for (const [code, c] of Object.entries(counts)) {
-        if (c > bestCount) { best = code; bestCount = c; }
-    }
-    return best;
+    return HOME_CLUB_CODE;
 }
 
 // Checks whether there's at least one turno of this gara where the user's
