@@ -2694,11 +2694,15 @@ async function deleteInterest(interest, competition) {
     }
 }
 
-async function deleteInterestInternal(interestId, tessera_atleta, codice_gara) {
+async function deleteInterestInternal(interestId, tessera_atleta, codice_gara, convertedToSubscription = false) {
     let url = `/archery/api/interesse/${interestId}`;
     const params = new URLSearchParams();
     if (tessera_atleta) params.set('tessera_atleta', tessera_atleta);
     if (codice_gara) params.set('codice_gara', codice_gara);
+    // Suppresses the "Interesse cancellato" email — this isn't a real cancellation,
+    // just the bookkeeping step of an interest turning into a subscription (which
+    // already sends its own confirmation email).
+    if (convertedToSubscription) params.set('converted', 'true');
     if (params.toString()) url += `?${params.toString()}`;
     
     const response = await fetch(url, {
@@ -3716,9 +3720,9 @@ async function performInterestConversion(interestId, codiceGara, interest, selec
             throw new Error(error.message || 'Errore nella conversione');
         }
         
-        // Delete the interest
-        await deleteInterestInternal(interestId, interest.tessera_atleta, codiceGara);
-        
+        // Delete the interest (suppress its cancellation email — this is a conversion, not a real cancel)
+        await deleteInterestInternal(interestId, interest.tessera_atleta, codiceGara, true);
+
         showNotification('Interesse convertito in iscrizione con successo!', 'success');
         await loadInitialData();
     } catch (error) {

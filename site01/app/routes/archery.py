@@ -1113,11 +1113,14 @@ def manage_interesse(interest_id):
             # Get interest details before deletion for email
             interest_data = request.args.to_dict()
             tessera_atleta = interest_data.get('tessera_atleta')
-            
+            converted_to_subscription = request.args.get('converted', '').lower() == 'true'
+
             result = client.delete_interest(interest_id)
-            
-            # Send cancellation email to all users managing this athlete
-            if tessera_atleta:
+
+            # Send cancellation email to all users managing this athlete — unless this
+            # delete is just the bookkeeping step of converting the interest into a
+            # subscription, which already sends its own confirmation email.
+            if tessera_atleta and not converted_to_subscription:
                 try:
                     current_app.logger.info(f'[EMAIL] Attempting to send interest cancellation notification for athlete {tessera_atleta}')
                     user_emails = get_user_emails_for_athlete(tessera_atleta)
