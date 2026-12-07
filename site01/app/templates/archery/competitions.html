@@ -3706,7 +3706,7 @@ async function performInterestConversion(interestId, codiceGara, interest, selec
             categoria: interest.categoria,  // bow type
             classe: interest.classe,        // age category
             note: notes,
-            stato: 'richiesta_effettuata'
+            stato: 'in attesa'
         };
         
         const response = await fetch('/archery/api/iscrizioni', {
